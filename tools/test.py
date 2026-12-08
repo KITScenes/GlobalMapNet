@@ -216,6 +216,9 @@ def main():
 
     global_root_dir = cfg.global_map_config['root_dir']
     global_id2cat = cfg.global_map_config['id2cat']
+    # where the predicted global maps are written and read back: global_map_config.maps_out_dir if the config sets it
+    # (None: the work dir; the KITScenes configs, so that the folder with the GT maps stays read-only), else root_dir
+    global_out_dir = cfg.global_map_config.get('maps_out_dir', global_root_dir) or cfg.work_dir
 
     if not args.no_inference:
         from plugin.datasets.builder import build_dataloader
@@ -260,8 +263,21 @@ def main():
             if cfg.global_map_config != None and cfg.global_map_config.map_name != None:
                 out_filename = f'{cfg.global_map_config.map_name}_maps.json'
 
-            with open(osp.join(global_root_dir, out_filename), 'w') as f:
-                json.dump(global_maps, f)
+            if distributed:
+                # each rank built the maps of its own scenes (the test sampler hands out whole scenes): merge them
+                # on rank 0 instead of every rank writing (and rank 0 reading) the same file
+                gathered = [None] * torch.distributed.get_world_size()
+                torch.distributed.all_gather_object(gathered, global_maps)
+                global_maps = {}
+                for part in gathered:
+                    overlap = set(global_maps) & set(part)
+                    assert not overlap, f'global maps built on more than one rank: {sorted(overlap)[:3]}'
+                    global_maps.update(part)
+            if get_dist_info()[0] == 0:
+                os.makedirs(global_out_dir, exist_ok=True)
+                with open(osp.join(global_out_dir, out_filename), 'w') as f:
+                    json.dump(global_maps, f)
+                print(f'global maps of {len(global_maps)} scenes written to {osp.join(global_out_dir, out_filename)}')
 
     rank, _ = get_dist_info()
     if rank == 0:
@@ -284,7 +300,7 @@ def main():
             out_filename = 'global_maps.json'
             if cfg.global_map_config != None and cfg.global_map_config.map_name != None:
                 out_filename = f'{cfg.global_map_config.map_name}_maps.json'
-            with open(osp.join(global_root_dir, out_filename), 'r') as f:
+            with open(osp.join(global_out_dir, out_filename), 'r') as f:
                 global_maps = json.load(f)
 
             eval_kwargs = cfg.get('evaluation', {}).copy()

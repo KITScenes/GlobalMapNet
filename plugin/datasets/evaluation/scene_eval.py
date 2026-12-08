@@ -21,6 +21,7 @@ import os
 from IPython import embed
 
 from ...models.globalmapnet.map_utils.functional.ego import generate_patch_box
+from .vector_eval import _single_thread_worker
 
 
 INTERP_NUM = 200 # number of points to interpolate during evaluation
@@ -56,6 +57,10 @@ class SceneEvaluate(object):
             'singapore-queenstown']}
         if 'av2' in self.dataset.ann_file:
             self.dataset_name = 'av2'
+        elif getattr(self.dataset, 'is_kitscenes', False):
+            # one city GT per location (<City>_gt.json from kitscenes-map-converter), as for nuScenes
+            self.dataset_name = 'kitscenes'
+            self.location_dict['kitscenes'] = sorted({s['location'] for s in self.dataset.samples})
         else:
             self.dataset_name = 'nusc'
         
@@ -64,10 +69,13 @@ class SceneEvaluate(object):
         roi_size = self.dataset.roi_size
 
         gts = dict()
-        if self.dataset_name == 'nusc':
+        if self.dataset_name != 'av2':
             for location in self.location_dict[self.dataset_name]:
-                with open(os.path.join(self.root_dir, f'{location}_gt.json'), 'r') as f:
+                path = os.path.join(self.root_dir, f'{location}_gt.json')
+                with open(path, 'r') as f:
                     global_map = json.load(f)
+                if self.dataset_name == 'kitscenes':
+                    self._check_city_gt(path, global_map['meta_info'], location)
                 gts[location] = global_map
         else:
             # av2, use scene token as key
@@ -76,6 +84,30 @@ class SceneEvaluate(object):
 
         return gts
     
+    def _check_city_gt(self, path, meta, location):
+        """A city GT that covers the eval scenes of its city (``meta_info.scenes``; map_change scenes are not in the
+        city GT by design), of the infos' labels (``labels_id``, where both state it; the converter's city GT states
+        the conversion's ``labels_provenance`` instead: another one is reported, since it also changes with the code
+        versions)."""
+        md = getattr(self.dataset, 'metadata', None) or {}
+        gt_id, infos_id = meta.get('labels_id'), self.dataset.labels_id
+        if gt_id and infos_id and gt_id != infos_id:
+            raise ValueError(f'{path}: city GT of labels_id {gt_id}, the eval infos {self.dataset.ann_file} are '
+                             f'labels_id {infos_id}: use the city GT of the same conversion')
+        gt_prov, infos_prov = meta.get('labels_provenance'), md.get('labels_provenance')
+        if gt_prov and infos_prov and gt_prov != infos_prov:
+            print(f'WARNING: {path} was written by another conversion (labels_provenance {gt_prov}) than the eval '
+                  f'infos ({infos_prov}): settings, code versions or scene data differ; use the city GT of the '
+                  'same run if its labels may differ')
+        served = meta.get('scenes')
+        if served is not None:
+            scenes = {s['scene_name'] for s in self.dataset.samples
+                      if s['location'] == location and not s.get('map_changed', False)}
+            missing = sorted(scenes - set(served))
+            if missing:
+                raise ValueError(f'{path}: {len(missing)} eval scenes of {location} are not covered by this city GT '
+                                 f'(e.g. {missing[0]}): a city GT of another conversion?')
+
     def interp_fixed_num(self, 
                          vector: NDArray, 
                          num_pts: int) -> NDArray:
@@ -191,7 +223,7 @@ class SceneEvaluate(object):
         
         for map_name in global_maps.keys():
             global_map = global_maps[map_name]
-            if self.dataset_name == 'nusc':
+            if self.dataset_name != 'av2':
                 location = global_map['meta_info']['location']
                 gt = self.gts[location]
             else:
@@ -246,7 +278,7 @@ class SceneEvaluate(object):
         print(f'\nevaluating {len(self.id2cat)} categories...')
         start = time()
         if self.n_workers > 0:
-            pool = Pool(self.n_workers)
+            pool = Pool(self.n_workers, initializer=_single_thread_worker)
         
         sum_mAP = 0
         pbar = mmcv.ProgressBar(len(self.id2cat))
