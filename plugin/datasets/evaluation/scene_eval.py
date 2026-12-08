@@ -3,8 +3,7 @@
 from functools import partial
 import numpy as np
 from multiprocessing import Pool
-from mmdet3d.datasets import build_dataset, build_dataloader
-import mmcv
+from mmengine.utils import ProgressBar
 from .AP import instance_match, average_precision
 import prettytable
 import json
@@ -15,18 +14,19 @@ from shapely.ops import unary_union
 from numpy.typing import NDArray
 from typing import Dict, List, Optional
 from logging import Logger
-from mmcv import Config
+from mmengine.config import Config
 from copy import deepcopy
 import os
 from IPython import embed
 
 from ...models.globalmapnet.map_utils.functional.ego import generate_patch_box
+from plugin.utils.registry import DATASETS
 from .vector_eval import _single_thread_worker
 
 
 INTERP_NUM = 200 # number of points to interpolate during evaluation
 THRESHOLDS = [0.5, 1.0, 1.5] # AP thresholds
-N_WORKERS = 16 # num workers to parallel
+N_WORKERS = int(os.getenv('GLOBALMAPNET_EVAL_WORKERS', '16')) # num workers to parallel
 SAMPLE_DIST = 0.15
 
 class SceneEvaluate(object):
@@ -42,7 +42,7 @@ class SceneEvaluate(object):
         self.id2cat = {idx: cat for idx, cat in enumerate(id2cat)}
         self.cat2id = {v: k for k, v in self.id2cat.items()}
 
-        self.dataset = build_dataset(dataset_cfg)
+        self.dataset = DATASETS.build(dataset_cfg)
         self.n_workers = n_workers
         self.new_split = 'newsplit' in self.dataset.ann_file
         self.roi_size = self.dataset.roi_size
@@ -57,7 +57,7 @@ class SceneEvaluate(object):
             'singapore-queenstown']}
         if 'av2' in self.dataset.ann_file:
             self.dataset_name = 'av2'
-        elif getattr(self.dataset, 'is_kitscenes', False):
+        elif 'kitscenes' in self.dataset.ann_file:
             # one city GT per location (<City>_gt.json from kitscenes-map-converter), as for nuScenes
             self.dataset_name = 'kitscenes'
             self.location_dict['kitscenes'] = sorted({s['location'] for s in self.dataset.samples})
@@ -71,11 +71,8 @@ class SceneEvaluate(object):
         gts = dict()
         if self.dataset_name != 'av2':
             for location in self.location_dict[self.dataset_name]:
-                path = os.path.join(self.root_dir, f'{location}_gt.json')
-                with open(path, 'r') as f:
+                with open(os.path.join(self.root_dir, f'{location}_gt.json'), 'r') as f:
                     global_map = json.load(f)
-                if self.dataset_name == 'kitscenes':
-                    self._check_city_gt(path, global_map['meta_info'], location)
                 gts[location] = global_map
         else:
             # av2, use scene token as key
@@ -84,30 +81,6 @@ class SceneEvaluate(object):
 
         return gts
     
-    def _check_city_gt(self, path, meta, location):
-        """A city GT that covers the eval scenes of its city (``meta_info.scenes``; map_change scenes are not in the
-        city GT by design), of the infos' labels (``labels_id``, where both state it; the converter's city GT states
-        the conversion's ``labels_provenance`` instead: another one is reported, since it also changes with the code
-        versions)."""
-        md = getattr(self.dataset, 'metadata', None) or {}
-        gt_id, infos_id = meta.get('labels_id'), self.dataset.labels_id
-        if gt_id and infos_id and gt_id != infos_id:
-            raise ValueError(f'{path}: city GT of labels_id {gt_id}, the eval infos {self.dataset.ann_file} are '
-                             f'labels_id {infos_id}: use the city GT of the same conversion')
-        gt_prov, infos_prov = meta.get('labels_provenance'), md.get('labels_provenance')
-        if gt_prov and infos_prov and gt_prov != infos_prov:
-            print(f'WARNING: {path} was written by another conversion (labels_provenance {gt_prov}) than the eval '
-                  f'infos ({infos_prov}): settings, code versions or scene data differ; use the city GT of the '
-                  'same run if its labels may differ')
-        served = meta.get('scenes')
-        if served is not None:
-            scenes = {s['scene_name'] for s in self.dataset.samples
-                      if s['location'] == location and not s.get('map_changed', False)}
-            missing = sorted(scenes - set(served))
-            if missing:
-                raise ValueError(f'{path}: {len(missing)} eval scenes of {location} are not covered by this city GT '
-                                 f'(e.g. {missing[0]}): a city GT of another conversion?')
-
     def interp_fixed_num(self, 
                          vector: NDArray, 
                          num_pts: int) -> NDArray:
@@ -281,7 +254,7 @@ class SceneEvaluate(object):
             pool = Pool(self.n_workers, initializer=_single_thread_worker)
         
         sum_mAP = 0
-        pbar = mmcv.ProgressBar(len(self.id2cat))
+        pbar = ProgressBar(len(self.id2cat))
         for label in self.id2cat.keys():
             samples = samples_by_cls[label] # List[(pred_lines, scores, gts)]
             result_dict[self.id2cat[label]] = {
@@ -347,7 +320,7 @@ class SceneEvaluate(object):
                 round(result_dict[self.id2cat[label]]['AP'], 4),
             ])
         
-        from mmcv.utils import print_log
+        from mmengine.logging import print_log
         print_log('\n'+str(table), logger=logger)
         mAP_normal = 0
         for label in self.id2cat.keys():

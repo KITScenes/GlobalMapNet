@@ -1,4 +1,4 @@
-import mmcv
+import mmengine
 import numpy as np
 from os import path as osp
 from pyquaternion import Quaternion
@@ -91,7 +91,7 @@ def create_nuscenes_infos_map(root_path,
         scenes_timestamps = dict()
         latest_scene_name = None
         print('sorting scenes...')
-        for sample in mmcv.track_iter_progress(nusc.sample):
+        for sample in mmengine.track_iter_progress(nusc.sample):
             all_samples.append(sample)
             scene_name = nusc.get('scene', sample['scene_token'])['name']
             if scene_name != latest_scene_name:
@@ -104,7 +104,7 @@ def create_nuscenes_infos_map(root_path,
         all_samples.sort(key=lambda x: (scenes_timestamps[nusc.get('scene', x['scene_token'])['name']], x['timestamp'])) # sort by scene timestamp and sample timestamp
     else:
         all_samples = nusc.sample
-    for sample in mmcv.track_iter_progress(all_samples):
+    for sample in mmengine.track_iter_progress(all_samples):
         lidar_token = sample['data']['LIDAR_TOP']
         sd_rec = nusc.get('sample_data', sample['data']['LIDAR_TOP'])
         cs_record = nusc.get('calibrated_sensor',
@@ -112,7 +112,7 @@ def create_nuscenes_infos_map(root_path,
         pose_record = nusc.get('ego_pose', sd_rec['ego_pose_token'])
         lidar_path, boxes, _ = nusc.get_sample_data(lidar_token)
 
-        mmcv.check_file_exist(lidar_path)
+        mmengine.check_file_exist(lidar_path)
         scene_record = nusc.get('scene', sample['scene_token'])
         log_record = nusc.get('log', scene_record['log_token'])
         location = log_record['location']
@@ -197,7 +197,7 @@ def create_nuscenes_infos_map(root_path,
     if test:
         info_path = osp.join(dest_path, f'{info_prefix}_map_infos_test{info_suffix}.pkl')
         print(f'saving test set to {info_path}')
-        mmcv.dump(test_samples, info_path)
+        mmengine.dump(test_samples, info_path)
 
     else:
         # for training set
@@ -206,7 +206,7 @@ def create_nuscenes_infos_map(root_path,
         else:
             info_path = osp.join(dest_path, f'{info_prefix}_map_infos_train{info_suffix}.pkl')
         print(f'saving training set to {info_path}')
-        mmcv.dump(train_samples, info_path)
+        mmengine.dump(train_samples, info_path)
 
         # for val set
         if new_split:
@@ -214,7 +214,7 @@ def create_nuscenes_infos_map(root_path,
         else:
             info_path = osp.join(dest_path, f'{info_prefix}_map_infos_val{info_suffix}.pkl')
         print(f'saving validation set to {info_path}')
-        mmcv.dump(val_samples, info_path)
+        mmengine.dump(val_samples, info_path)
 
 
 if __name__ == '__main__':

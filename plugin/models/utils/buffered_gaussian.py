@@ -1,6 +1,5 @@
 import torch
-import mmcv
-from mmdet.models import weighted_loss
+from mmdet.models.losses.utils import weighted_loss
 
 
 def x1y1x2y2_2_xy_sigma(segments, pc_range, buffer_distance=1.0, buffer_mode='add'):
@@ -197,7 +196,6 @@ def postprocess(distance, fun='log1p', tau=1.0):
         return distance
 
 
-@mmcv.jit(derivate=True, coderize=True)
 @weighted_loss
 def buffered_gaussian_loss(pred, target, pc_range, eps=1e-7, buffer_distance=1.0, buffer_mode='add', loss_type='kld', fun='log1p', tau=1.0, alpha=1.0, sqrt=True, is_aligned=True):
     r"""`Generalized Intersection over Union: A Metric and A Loss for Bounding

@@ -3,9 +3,8 @@ from torch import nn as nn
 from torch.nn import functional as F
 from mmdet.models.losses import l1_loss, smooth_l1_loss
 from mmdet.models.losses.utils import weighted_loss
-import mmcv
 
-from mmdet.models.builder import LOSSES
+from plugin.utils.registry import LOSSES
 from ..utils.buffered_gaussian import buffered_gaussian_loss
 
 
@@ -65,7 +64,6 @@ class LinesL1Loss(nn.Module):
         return loss*self.loss_weight
 
 
-@mmcv.jit(derivate=True, coderize=True)
 @weighted_loss
 def bce(pred, label, class_weight=None):
     """
@@ -110,7 +108,6 @@ class MasksLoss(nn.Module):
 
         return loss*self.loss_weight
 
-@mmcv.jit(derivate=True, coderize=True)
 @weighted_loss
 def ce(pred, label, class_weight=None):
     """

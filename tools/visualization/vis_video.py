@@ -1,6 +1,5 @@
 import argparse
 import cv2
-import mmcv
 import json
 import os
 import os.path as osp
@@ -15,16 +14,10 @@ from shapely import ops, affinity
 from shapely.geometry import box, LineString, MultiLineString, Polygon, MultiPolygon, Point, CAP_STYLE, JOIN_STYLE
 from pyquaternion import Quaternion
 from matplotlib.offsetbox import (OffsetImage, AnnotationBbox)
-from mmcv import Config, DictAction
-from mmcv.cnn import fuse_conv_bn
-from mmcv.parallel import MMDataParallel, MMDistributedDataParallel
-from mmcv.runner import (get_dist_info, init_dist, load_checkpoint,
-                         wrap_fp16_model)
+from mmengine.config import Config, DictAction
+from mmengine.registry import init_default_scope
+from mmengine.runner import load_checkpoint
 
-from mmdet3d.apis import single_gpu_test
-from mmdet3d.datasets import build_dataset
-from mmdet3d.models import build_model
-from mmdet.datasets import replace_ImageToTensor
 from IPython import embed
 from plugin.datasets.builder import build_dataloader
 from plugin.models.globalmapnet.map_utils.functional.ego import generate_patch_box
@@ -185,16 +178,16 @@ if __name__ == '__main__':
 
     cfg = Config.fromfile(args.config)
     import_plugin(cfg)
-    dataset = build_dataset(cfg.data.test)
+    init_default_scope(cfg.get('default_scope', 'mmdet3d'))
+    from plugin.utils.registry import DATASETS, MODELS
+    dataset = DATASETS.build(cfg.data.test)
 
     # build the model and load checkpoint
     cfg.model.train_cfg = None
-    model = build_model(cfg.model, test_cfg=cfg.get('test_cfg'))
-    fp16_cfg = cfg.get('fp16', None)
-    if fp16_cfg is not None:
-        wrap_fp16_model(model)
+    model = MODELS.build(cfg.model)
     checkpoint = load_checkpoint(model, args.checkpoint, map_location='cpu')
-    model = model.cuda()
+    device = 'cuda' if torch.cuda.is_available() else 'cpu'
+    model = model.to(device)
     model.eval()
 
     # prepare data metas
@@ -234,7 +227,10 @@ if __name__ == '__main__':
             else:
                 input_dict = dataset.get_sample(idx // 5)
             data = dataset.pipeline(input_dict)
-            result = model(return_loss=False, rescale=True, img_metas=[data['img_metas'].data], img=data['img'].data.unsqueeze(0).cuda())[0]
+            img = data['img'].data
+            # deferred JPEGs (img_decoder 'dali'/'gpu'): decoded on the model's device by its data preprocessor
+            img = model.data_preprocessor.decode_images([img])[0] if isinstance(img, list) else img
+            result = model(return_loss=False, rescale=True, img_metas=[data['img_metas'].data], img=img.unsqueeze(0).to(device))[0]
 
             score_thr = 0.4
             vectors = {label: [] for label in cat2id.values()}

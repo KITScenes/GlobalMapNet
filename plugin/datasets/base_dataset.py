@@ -2,11 +2,12 @@ import numpy as np
 import os
 import os.path as osp
 import mmcv
+from mmengine.dataset import Compose
+from mmengine.fileio import dump
 from .evaluation.raster_eval import RasterEvaluate
 from .evaluation.vector_eval import VectorEvaluate
 from .evaluation.scene_eval import SceneEvaluate
-from mmdet3d.datasets.pipelines import Compose
-from mmdet.datasets import DATASETS
+from plugin.utils.registry import DATASETS
 from torch.utils.data import Dataset
 import warnings
 from IPython import embed
@@ -123,6 +124,13 @@ class BaseMapDataset(Dataset):
     def get_sample(self, idx):
         raise NotImplementedError
 
+    def submission_meta(self):
+        '''Extra keys of the submission's ``meta`` (KITScenes: the identity of the infos' labels).'''
+        return {}
+
+    def after_format_results(self, submissions, prefix):
+        '''Called after the vector submission is written to ``prefix`` (KITScenes: the kitscenes-map-eval one).'''
+
     def format_results(self, results, denormalize=True, prefix=None):
         '''Format prediction result to submission format.
         
@@ -139,7 +147,7 @@ class BaseMapDataset(Dataset):
         meta = self.meta
         output_format = meta['output_format']
         submissions = {
-            'meta': meta,
+            'meta': dict(meta, **self.submission_meta()),
             'results': {},
         }
 
@@ -156,7 +164,7 @@ class BaseMapDataset(Dataset):
             out_path = osp.join(prefix, 'submission_raster.pkl')
             print(f'saving submissions results to {out_path}')
             os.makedirs(os.path.dirname(out_path), exist_ok=True)
-            mmcv.dump(submissions, out_path)
+            dump(submissions, out_path)
             return out_path
 
         elif output_format == 'vector':
@@ -202,7 +210,8 @@ class BaseMapDataset(Dataset):
             out_path = osp.join(prefix, 'submission_vector.json')
             print(f'saving submissions results to {out_path}')
             os.makedirs(os.path.dirname(out_path), exist_ok=True)
-            mmcv.dump(submissions, out_path)
+            dump(submissions, out_path)
+            self.after_format_results(submissions, prefix)
             return out_path
         
         else:
@@ -254,7 +263,7 @@ class BaseMapDataset(Dataset):
             out_dir (str): output directory.
         '''
 
-        from mmcv.parallel import DataContainer
+        from plugin.utils.data_container import DataContainer
         from copy import deepcopy
         sample = self.get_sample(idx)
         data = self.pipeline(deepcopy(sample))

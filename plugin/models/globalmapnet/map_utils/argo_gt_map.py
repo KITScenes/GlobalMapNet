@@ -6,7 +6,7 @@ from shapely.geometry import LineString, box, Polygon, LinearRing
 from shapely import ops
 import numpy as np
 from scipy.spatial import distance
-import mmcv
+from mmengine.fileio import load
 import matplotlib.pyplot as plt
 
 
@@ -232,7 +232,7 @@ def connect_lines(lines):
 
 
 def gen_argo_gt_map(ann_root, polygon_ped=True):
-    ann = mmcv.load(ann_root)
+    ann = load(ann_root)
     id2map = dict()
     for log_id, path in ann['id2map'].items():
         id2map[log_id] = ArgoverseStaticMap.from_json(Path(path))

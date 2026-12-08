@@ -6,7 +6,11 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.autograd import Function
 
-import native_rasterizer
+try:
+    import native_rasterizer  # the CUDA extension (python setup.py develop in this directory)
+except ImportError:
+    native_rasterizer = None
+from . import polygon_torch
 
 MODE_BOUNDARY = "boundary"
 MODE_MASK = "mask"
@@ -56,6 +60,24 @@ class SoftPolygonFunction(Function):
         return grad_vertices, None, None, None, None
     
 
+_warned = False
+
+
+def soft_polygon(vertices, width, height, inv_smoothness, mode):
+    """The CUDA extension for CUDA tensors; otherwise (extension not built, or vertices on the CPU) the PyTorch
+    fallback of polygon_torch.py, with a one-time warning: a debugging / CPU path, slow."""
+    if native_rasterizer is not None and vertices.is_cuda:
+        return SoftPolygonFunction.apply(vertices, width, height, inv_smoothness, mode)
+    global _warned
+    if not _warned:
+        from mmengine.logging import print_log
+        reason = 'not built' if native_rasterizer is None else 'only for CUDA tensors'
+        print_log(f'diff_ras: the CUDA rasterizer native_rasterizer is {reason}; using the PyTorch fallback '
+                  '(polygon_torch.py, slow)', logger='current', level=30)
+        _warned = True
+    return polygon_torch.soft_rasterize(vertices, width, height, inv_smoothness, MODE_MAPPING[mode])
+
+
 class SoftPolygon(nn.Module):
     MODES = [MODE_BOUNDARY, MODE_MASK, MODE_HARD_MASK]
     
@@ -70,7 +92,7 @@ class SoftPolygon(nn.Module):
         self.mode = mode
 
     def forward(self, vertices, width, height):
-        return SoftPolygonFunction.apply(vertices, width, height, self.inv_smoothness, self.mode)
+        return soft_polygon(vertices, width, height, self.inv_smoothness, self.mode)
 
 
 class SoftLane(nn.Module):
@@ -93,7 +115,7 @@ class SoftLane(nn.Module):
         # trick: make the lane acctually a very tiny closed polygon
         temp = torch.flip(vertices, [1]) + 0.01
         vertices = torch.cat((vertices, temp), dim=1)
-        result = SoftPolygonFunction.apply(vertices, width, height, self.inv_smoothness, self.mode)
+        result = soft_polygon(vertices, width, height, self.inv_smoothness, self.mode)
         return result
 
 

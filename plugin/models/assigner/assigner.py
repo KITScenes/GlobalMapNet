@@ -1,10 +1,9 @@
 import torch
 
-from mmdet.core.bbox.builder import BBOX_ASSIGNERS
-from mmdet.core.bbox.assigners import AssignResult
-from mmdet.core.bbox.assigners import BaseAssigner
-from mmdet.core.bbox.match_costs import build_match_cost
+from mmdet.models.task_modules.assigners import AssignResult, BaseAssigner
 from scipy.optimize import linear_sum_assignment
+
+from plugin.utils.registry import BBOX_ASSIGNERS, MATCH_COST
 
 @BBOX_ASSIGNERS.register_module()
 class HungarianLinesAssigner(BaseAssigner):
@@ -34,7 +33,7 @@ class HungarianLinesAssigner(BaseAssigner):
                     ),
                  **kwargs):
 
-        self.cost = build_match_cost(cost)
+        self.cost = MATCH_COST.build(cost)
 
     def assign(self,
                preds: dict,
